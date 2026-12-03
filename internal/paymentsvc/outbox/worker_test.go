@@ -106,13 +106,13 @@ func TestProcessBatch(t *testing.T) {
 	publishErr := errors.New("broker unavailable")
 
 	tests := []struct {
-		name           string
-		failIDs        map[string]error
-		cancel         bool
-		wantPublished  []string
-		wantProcessed  []string
-		wantFailed     []string
-		wantErr        error
+		name          string
+		failIDs       map[string]error
+		cancel        bool
+		wantPublished []string
+		wantProcessed []string
+		wantFailed    []string
+		wantErr       error
 	}{
 		{
 			name:          "successful batch processing",

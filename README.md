@@ -25,7 +25,7 @@ Merchants submit payments through a stable HTTP contract (`POST /v1/payments`). 
 | Cross-step consistency | Temporal Saga with compensating activities |
 | Message order | Kafka key = `payment_id` / `aggregate_id` |
 | Transient faults | gRPC retry policy + Temporal activity backoff |
-| Operability | Graceful shutdown, pprof on `:6060`, structured `slog` |
+| Security & operability | Explicit HTTP server timeouts, isolated pprof on `:6060`, structured `slog`, fail-fast env config |
 
 ---
 
@@ -36,7 +36,7 @@ Merchants submit payments through a stable HTTP contract (`POST /v1/payments`). 
 | **Language / frameworks** | Go 1.25, `net/http`, gRPC, Protocol Buffers |
 | **Data & messaging** | PostgreSQL 15 (ACID, `pgxpool` connection pooling), Apache Kafka (outbox publisher + consumer group) |
 | **Distributed saga** | Temporal Workflow Engine — activities, compensation, retry / timeout policies |
-| **Performance & diagnostics** | High-concurrency worker pool, pprof (`:6060`), graceful shutdown (`SIGINT` / `SIGTERM`) |
+| **Performance & diagnostics** | High-concurrency worker pool, isolated pprof (`:6060`), graceful shutdown (`SIGINT` / `SIGTERM`) |
 
 **Core libraries:** `jackc/pgx/v5`, `segmentio/kafka-go`, `go.temporal.io/sdk`, `google.golang.org/grpc`, `google.golang.org/protobuf`.
 
@@ -70,7 +70,7 @@ Merchants submit payments through a stable HTTP contract (`POST /v1/payments`). 
 
 ### Storage & transactional integrity
 
-- HTTP payment API with JSON decoding, `201 Created` / `409 Conflict` / `500` mapping.
+- HTTP payment API with JSON decoding, `201 Created` / `409 Conflict` / `500` mapping, and explicit server timeouts.
 - **Idempotency-key** uniqueness in PostgreSQL; concurrent duplicates recover via unique-violation handling.
 - **Transactional Outbox**: insert into `payments` and `outbox_events` on one `pgx.Tx`. Commit or full rollback — never a payment without an event.
 
@@ -79,7 +79,7 @@ Merchants submit payments through a stable HTTP contract (`POST /v1/payments`). 
 - Strict layering: `transport` → `service` → `repository`.
 - Gateway talks to the new service over **gRPC** (`PaymentService.ProcessPayment`).
 - Temporal workflow `ProcessPaymentWorkflow`: **Charge → Notify → Complete**, with **Compensate** on notification / completion failure (status `REFUNDED`, outbox `PaymentCompensated`).
-- Activity timeouts, exponential backoff, and non-retryable `InvalidArgument`.
+- Activity timeouts, exponential backoff (more aggressive on compensation), and non-retryable `InvalidArgument`.
 
 ### Event-driven architecture
 
@@ -94,7 +94,7 @@ Merchants submit payments through a stable HTTP contract (`POST /v1/payments`). 
 - Parallel Kafka publishes, then **batch** `MarkAsProcessed`.
 - Failures isolated via `MarkAsFailed`; `ctx.Done()` stops producers and workers.
 - `context.WithoutCancel` used only to flush successful IDs during shutdown.
-- Memory / CPU profiling via **pprof** on the outbox worker.
+- Memory / CPU profiling via **pprof** on a dedicated `http.ServeMux` on the outbox worker.
 
 ---
 
@@ -105,9 +105,10 @@ acquiring-gateway/
 ├── cmd/
 │   ├── api-gateway/          # HTTP Strangler Fig gateway (:8000)
 │   ├── payment-service/      # gRPC payment service + Temporal worker (:8081)
-│   ├── outbox-worker/        # Outbox → Kafka publisher + pprof (:6060)
+│   ├── outbox-worker/        # Outbox → Kafka publisher + isolated pprof (:6060)
 │   └── payment-consumer/     # Kafka consumer + idempotent handler
 ├── internal/
+│   ├── config/               # Environment loading & validation (fail-fast)
 │   ├── db/                   # PostgreSQL pool (pgxpool)
 │   ├── gateway/              # Routing, gRPC client, retry policy
 │   ├── paymentsvc/           # New payment bounded context
@@ -125,7 +126,8 @@ acquiring-gateway/
 ├── migrations/               # SQL schema (payments, outbox, processed_events)
 ├── scripts/                  # Operational / integration checks
 ├── docker-compose.yml        # Postgres, Temporal, Kafka
-└── Makefile                  # protoc generation
+├── .env.example              # Environment template (copy to .env)
+└── Makefile                  # protoc generation, lint, race tests & runners
 ```
 
 ---
@@ -136,9 +138,10 @@ acquiring-gateway/
 
 - Go **1.25+**
 - Docker / Docker Compose
+- `golangci-lint` (optional, for `make lint`)
 - `protoc` (only if regenerating stubs: `make proto`)
 
-### Local infrastructure
+### 1. Local infrastructure
 
 ```bash
 docker compose up -d
@@ -154,25 +157,31 @@ psql "postgres://postgres:secretpassword@localhost:5432/acquiring?sslmode=disabl
   -f migrations/0002_outbox_kafka.sql
 ```
 
-> Default `DATABASE_URL` in services is `postgres://postgres:postgres@localhost:5432/acquiring?sslmode=disable`. Override it to match compose credentials, or change compose to match the app default.
+### 2. Environment setup
 
-### Services
-
-| Process | Command | Port |
-|---|---|---|
-| API Gateway | `go run ./cmd/api-gateway` | `:8000` |
-| Payment service (gRPC + Temporal) | `go run ./cmd/payment-service` | `:8081` |
-| Legacy HTTP gateway | `go run .` | `:8080` |
-| **Outbox worker** | `go run ./cmd/outbox-worker/main.go` | pprof `:6060` |
-| Kafka consumer | `go run ./cmd/payment-consumer` | — |
+Copy the example environment file (`.env` is git-ignored and automatically loaded by `Makefile`):
 
 ```bash
-export DATABASE_URL="postgres://postgres:secretpassword@localhost:5432/acquiring?sslmode=disable"
-export KAFKA_BROKERS="localhost:9092"
-export KAFKA_TOPIC="payments.events"
-export TEMPORAL_HOST_PORT="localhost:7233"
+cp .env.example .env
+```
 
-go run ./cmd/outbox-worker/main.go
+`DATABASE_URL` is **required** (no hardcoded credentials in binaries) and pre-configured in `.env.example` to match `docker-compose.yml`.
+
+### 3. Services
+
+| Process | Make target | Direct command | Port |
+|---|---|---|---|
+| API Gateway | `make run-gateway` | `go run ./cmd/api-gateway` | `:8000` |
+| Payment service (gRPC + Temporal) | `make run-payment-service` | `go run ./cmd/payment-service` | `:8081` |
+| Legacy HTTP gateway | — | `set -a && source .env && set +a && go run .` | `:8080` |
+| **Outbox worker** | `make run-outbox-worker` | `go run ./cmd/outbox-worker` | pprof `:6060` |
+| Kafka consumer | `make run-consumer` | `go run ./cmd/payment-consumer` | — |
+
+### 4. Linting & unit tests
+
+```bash
+make lint   # runs golangci-lint (gosec, errcheck, errorlint, govet, etc.)
+make test   # runs go test -race ./...
 ```
 
 ### Memory profiling
@@ -215,7 +224,7 @@ curl -X POST http://localhost:8000/v1/payments \
 
 | Variable | Default | Used by |
 |---|---|---|
-| `DATABASE_URL` | local Postgres DSN | all data-plane processes |
+| `DATABASE_URL` | **required** (see `.env.example`) | all data-plane processes |
 | `GATEWAY_ADDR` | `:8000` | API Gateway |
 | `NEW_PAYMENTS_URL` | `localhost:8081` | Gateway → gRPC |
 | `MIGRATED_MERCHANTS` | empty | Strangler Fig allow-list |

@@ -21,7 +21,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := db.NewPool(ctx, config.EnvOr("DATABASE_URL", config.DefaultDatabaseURL))
+	dbURL, err := config.RequireEnv("DATABASE_URL")
+	if err != nil {
+		logger.Error("load database config", "err", err)
+		os.Exit(1)
+	}
+
+	pool, err := db.NewPool(ctx, dbURL)
 	if err != nil {
 		logger.Error("connect to database", "err", err)
 		os.Exit(1)
@@ -51,7 +57,11 @@ func main() {
 	}
 
 	consumer := kafkaconsumer.New(cfg, store, handler, logger)
-	defer consumer.Close()
+	defer func() {
+		if closeErr := consumer.Close(); closeErr != nil {
+			logger.Error("failed to close kafka consumer", "err", closeErr)
+		}
+	}()
 
 	logger.Info("payment kafka consumer starting", "brokers", cfg.Brokers, "topic", cfg.Topic)
 	if err := consumer.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {

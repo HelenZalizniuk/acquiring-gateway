@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
 	"acquiring-gateway/internal/config"
 	"acquiring-gateway/internal/db"
@@ -13,10 +14,23 @@ import (
 	httpTransport "acquiring-gateway/internal/transport/http"
 )
 
+const (
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 10 * time.Second
+	writeTimeout      = 10 * time.Second
+	idleTimeout       = 60 * time.Second
+)
+
 func main() {
 	ctx := context.Background()
 
-	pool, err := db.NewPool(ctx, config.EnvOr("DATABASE_URL", config.DefaultDatabaseURL))
+	dbURL, err := config.RequireEnv("DATABASE_URL")
+	if err != nil {
+		slog.Error("load database config", "err", err)
+		os.Exit(1)
+	}
+
+	pool, err := db.NewPool(ctx, dbURL)
 	if err != nil {
 		slog.Error("connect to database", "err", err)
 		os.Exit(1)
@@ -32,8 +46,17 @@ func main() {
 	paymentHandler.RegisterRoutes(mux)
 
 	addr := config.EnvOr("HTTP_ADDR", config.DefaultHTTPAddr)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+	}
+
 	slog.Info("HTTP server started", "addr", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	if err := srv.ListenAndServe(); err != nil {
 		slog.Error("HTTP server stopped", "err", err)
 		os.Exit(1)
 	}

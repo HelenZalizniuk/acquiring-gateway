@@ -40,7 +40,11 @@ func main() {
 		logger.Error("create api gateway", "err", err)
 		os.Exit(1)
 	}
-	defer gw.Close()
+	defer func() {
+		if closeErr := gw.Close(); closeErr != nil {
+			logger.Error("failed to close gateway client", "err", closeErr)
+		}
+	}()
 
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,

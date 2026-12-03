@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -8,7 +9,6 @@ import (
 )
 
 const (
-	DefaultDatabaseURL      = "postgres://postgres:postgres@localhost:5432/acquiring?sslmode=disable"
 	DefaultGatewayAddr      = ":8000"
 	DefaultHTTPAddr         = ":8080"
 	DefaultLegacyURL        = "http://localhost:8080"
@@ -21,6 +21,14 @@ const (
 	DefaultTemporalHostPort = "localhost:7233"
 	DefaultTemporalNS       = "default"
 )
+
+func RequireEnv(key string) (string, error) {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return "", fmt.Errorf("required environment variable %s is not set", key)
+	}
+	return v, nil
+}
 
 func EnvOr(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
