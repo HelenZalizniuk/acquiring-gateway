@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -108,7 +109,12 @@ func (r *PaymentRepository) UpdateStatusWithEvent(ctx context.Context, paymentID
 	if err != nil {
 		return Payment{}, fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+
+	defer func() {
+		if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+			slog.ErrorContext(ctx, "tx rollback error", "err", rbErr)
+		}
+	}()
 
 	const updateQuery = `
 		UPDATE payments
@@ -154,7 +160,12 @@ func (r *PaymentRepository) SaveWithEvent(ctx context.Context, payment Payment, 
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+
+	defer func() {
+		if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+			slog.ErrorContext(ctx, "tx rollback error", "err", rbErr)
+		}
+	}()
 
 	if err := insertPayment(ctx, tx, payment); err != nil {
 		return err

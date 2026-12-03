@@ -18,11 +18,11 @@ const (
 	chargeStartToClose    = 20 * time.Second
 	chargeScheduleToClose = 2 * time.Minute
 
-	notifyStartToClose     = 10 * time.Second
-	notifyScheduleToClose  = 30 * time.Second
-	notifyInitialInterval  = 300 * time.Millisecond
-	notifyMaxInterval      = 3 * time.Second
-	notifyMaxAttempts      = 3
+	notifyStartToClose    = 10 * time.Second
+	notifyScheduleToClose = 30 * time.Second
+	notifyInitialInterval = 300 * time.Millisecond
+	notifyMaxInterval     = 3 * time.Second
+	notifyMaxAttempts     = 3
 
 	completeStartToClose    = 15 * time.Second
 	completeScheduleToClose = 90 * time.Second

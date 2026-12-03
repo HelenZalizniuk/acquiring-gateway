@@ -1,0 +1,69 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    # Error handling, resource management & context propagation
+    - errcheck
+    - errorlint
+    - contextcheck
+    - noctx
+    - bodyclose
+    - sqlclosecheck
+    - rowserrcheck
+
+    # Security & code quality
+    - gosec
+    - gocognit
+    - govet
+    - staticcheck
+    - unused
+    - ineffassign
+
+    # Clean Architecture boundary enforcement
+    - depguard
+
+  settings:
+    gocognit:
+      min-complexity: 20
+
+    depguard:
+      rules:
+        repository-layer:
+          files:
+            - "**/repository/*.go"
+          deny:
+            - pkg: "github.com/HelenZalizniuk/acquiring-gateway/internal/transport"
+              desc: "repository layer must not depend on HTTP transport"
+            - pkg: "github.com/HelenZalizniuk/acquiring-gateway/internal/paymentsvc/transport"
+              desc: "repository layer must not depend on gRPC transport"
+            - pkg: "github.com/HelenZalizniuk/acquiring-gateway/internal/gateway"
+              desc: "repository layer must not depend on gateway"
+
+        service-layer:
+          files:
+            - "**/service/*.go"
+          deny:
+            - pkg: "github.com/HelenZalizniuk/acquiring-gateway/internal/transport"
+              desc: "service layer must not depend directly on HTTP transport"
+            - pkg: "github.com/HelenZalizniuk/acquiring-gateway/internal/paymentsvc/transport"
+              desc: "service layer must not depend directly on gRPC transport"
+
+  exclusions:
+    generated: strict
+    paths:
+      - gen/
+    rules:
+      - path: _test\.go
+        linters:
+          - gocognit
+          - gosec
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

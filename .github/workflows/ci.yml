@@ -1,0 +1,46 @@
+name: Go Quality Gates CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  quality-gates:
+    name: Build, Lint, Race Tests & Security Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify dependencies (go mod verify & tidy check)
+        run: |
+          go mod verify
+          cp go.mod go.mod.bak && cp go.sum go.sum.bak
+          go mod tidy
+          diff -u go.mod.bak go.mod && diff -u go.sum.bak go.sum
+          rm -f go.mod.bak go.sum.bak
+
+      - name: Build all binaries and packages
+        run: go build -v ./...
+
+      - name: Run golangci-lint (Architecture, Leaks & Style)
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+
+      - name: Run tests with Race Detector
+        run: go test -race -v -count=1 ./...
+
+      - name: Run Vulnerability Check (govulncheck)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...

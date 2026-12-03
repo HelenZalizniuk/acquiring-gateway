@@ -95,7 +95,7 @@ func compensate(
 	).Get(ctx, &compensated)
 	if compErr != nil {
 		logger.Error("CompensateChargeActivity failed", "error", compErr)
-		return PaymentWorkflowResult{}, fmt.Errorf("step failed (%v) and compensate failed: %w", cause, compErr)
+		return PaymentWorkflowResult{}, fmt.Errorf("step failed (%w) and compensate failed: %w", cause, compErr)
 	}
 
 	logger.Warn("payment compensated",

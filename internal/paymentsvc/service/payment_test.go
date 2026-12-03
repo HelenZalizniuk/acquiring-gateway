@@ -226,4 +226,3 @@ func (r *lookupThenFoundRepo) SaveWithEvent(ctx context.Context, payment reposit
 func (r *lookupThenFoundRepo) UpdateStatusWithEvent(ctx context.Context, paymentID, newStatus string, event repository.OutboxEvent) (repository.Payment, error) {
 	return r.inner.UpdateStatusWithEvent(ctx, paymentID, newStatus, event)
 }
-

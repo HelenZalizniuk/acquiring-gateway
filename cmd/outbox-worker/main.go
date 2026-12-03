@@ -5,7 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	_ "net/http/pprof"
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"syscall"
@@ -25,7 +25,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := db.NewPool(ctx, config.EnvOr("DATABASE_URL", config.DefaultDatabaseURL))
+	dbURL, err := config.RequireEnv("DATABASE_URL")
+	if err != nil {
+		logger.Error("load database config", "err", err)
+		os.Exit(1)
+	}
+
+	pool, err := db.NewPool(ctx, dbURL)
 	if err != nil {
 		logger.Error("connect to database", "err", err)
 		os.Exit(1)
@@ -39,10 +45,15 @@ func main() {
 		Brokers: brokers,
 		Topic:   topic,
 	}, logger)
-	defer pub.Close()
+
+	defer func() {
+		if closeErr := pub.Close(); closeErr != nil {
+			logger.Error("failed to close outbox-publisher", "err", closeErr)
+		}
+	}()
 
 	pprofAddr := config.EnvOr("PPROF_ADDR", config.DefaultPprofAddr)
-	pprofSrv := &http.Server{Addr: pprofAddr}
+	pprofSrv := newPprofServer(pprofAddr)
 	go func() {
 		logger.Info("pprof server started", "addr", pprofAddr)
 		if err := pprofSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -74,4 +85,22 @@ func main() {
 	}
 
 	logger.Info("outbox worker stopped")
+}
+
+func newPprofServer(addr string) *http.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+
+	return &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 }

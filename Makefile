@@ -1,10 +1,13 @@
+-include .env
+export
+
 PROTO_DIR := api/proto
 GEN_DIR   := gen/go
 
 PROTO_FILES := $(shell find $(PROTO_DIR) -name '*.proto')
 export PATH := $(HOME)/.local/bin:$(shell go env GOPATH)/bin:$(PATH)
 
-.PHONY: proto proto-tools proto-clean
+.PHONY: proto proto-tools proto-clean lint test run-gateway run-payment-service run-outbox-worker run-consumer
 
 ## Install protoc plugins into GOPATH/bin
 proto-tools:
@@ -29,3 +32,23 @@ proto: proto-tools
 
 proto-clean:
 	rm -rf $(GEN_DIR)
+
+## Quality & tests
+lint:
+	golangci-lint run ./...
+
+test:
+	go test -race ./...
+
+## Local service runners (automatically load .env)
+run-gateway:
+	go run ./cmd/api-gateway
+
+run-payment-service:
+	go run ./cmd/payment-service
+
+run-outbox-worker:
+	go run ./cmd/outbox-worker
+
+run-consumer:
+	go run ./cmd/payment-consumer

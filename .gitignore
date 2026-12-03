@@ -1,0 +1,24 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Binaries & build artifacts
+/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# IDE & OS
+.idea/
+.vscode/
+.cursor/
+.DS_Store
+
+# Local notes
+AUDIT_TODO.md
+.golangci.notes.yml
