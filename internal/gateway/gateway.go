@@ -73,37 +73,32 @@ func (g *Gateway) Close() error {
 }
 
 func newReverseProxy(target *url.URL, name string, logger *slog.Logger) *httputil.ReverseProxy {
-	proxy := httputil.NewSingleHostReverseProxy(target)
-
-	originalDirector := proxy.Director
-	proxy.Director = func(req *http.Request) {
-		originalDirector(req)
-		req.Host = target.Host
-		req.Header.Set("X-Forwarded-Host", req.Header.Get("Host"))
-		req.Header.Set("X-Gateway-Target", name)
+	return &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.Host = target.Host
+			pr.SetXForwarded()
+			pr.Out.Header.Set("X-Gateway-Target", name)
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			logger.Error("upstream proxy error",
+				"target", name,
+				"upstream", target.String(),
+				"method", r.Method,
+				"path", r.URL.Path,
+				"err", err,
+			)
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+		},
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			MaxIdleConns:          defaultProxyMaxIdleConns,
+			IdleConnTimeout:       defaultProxyIdleTimeout,
+			TLSHandshakeTimeout:   defaultProxyTLSHandshake,
+			ExpectContinueTimeout: defaultProxyExpectContinue,
+			ResponseHeaderTimeout: defaultProxyResponseHeader,
+		},
 	}
-
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		logger.Error("upstream proxy error",
-			"target", name,
-			"upstream", target.String(),
-			"method", r.Method,
-			"path", r.URL.Path,
-			"err", err,
-		)
-		http.Error(w, "bad gateway", http.StatusBadGateway)
-	}
-
-	proxy.Transport = &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		MaxIdleConns:          defaultProxyMaxIdleConns,
-		IdleConnTimeout:       defaultProxyIdleTimeout,
-		TLSHandshakeTimeout:   defaultProxyTLSHandshake,
-		ExpectContinueTimeout: defaultProxyExpectContinue,
-		ResponseHeaderTimeout: defaultProxyResponseHeader,
-	}
-
-	return proxy
 }
 
 func (g *Gateway) Handler() http.Handler {
