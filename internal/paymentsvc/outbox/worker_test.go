@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go.uber.org/goleak"
 )
 
 type mockRepository struct {
@@ -221,4 +223,62 @@ func equalStrings(got, want []string) bool {
 		}
 	}
 	return true
+}
+
+func TestMain(m *testing.M) {
+	goleak.VerifyTestMain(m)
+}
+
+func TestWorker_Run_GracefulShutdown(t *testing.T) {
+	repo := &mockRepository{}
+	pub := &mockPublisher{}
+	w := NewWorker(repo, pub, Config{
+		WorkersCount:   2,
+		BatchSize:      10,
+		PollInterval:   10 * time.Millisecond,
+		StaleOlderThan: 40 * time.Millisecond,
+	}, silentLogger())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- w.Run(ctx)
+	}()
+
+	time.Sleep(35 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Worker.Run error = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Worker.Run to stop")
+	}
+}
+
+func BenchmarkWorker_ProcessBatch(b *testing.B) {
+	events := make([]Event, 50)
+	for i := range events {
+		events[i] = Event{
+			ID:            "evt-bench",
+			AggregateType: "payment",
+			AggregateID:   "pay-bench",
+			EventType:     "PaymentCreated",
+		}
+	}
+
+	repo := &mockRepository{}
+	pub := &mockPublisher{}
+	w := NewWorker(repo, pub, Config{WorkersCount: 8}, silentLogger())
+	ctx := context.Background()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := w.processBatch(ctx, events); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

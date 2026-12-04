@@ -74,9 +74,12 @@ func RunWorker(ctx context.Context, cfg WorkerConfig, payments *service.PaymentS
 		"queue", cfg.Queue,
 	)
 
+	workerCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	interruptCh := make(chan any, 1)
 	go func() {
-		<-ctx.Done()
+		<-workerCtx.Done()
 		close(interruptCh)
 	}()
 

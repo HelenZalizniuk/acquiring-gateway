@@ -18,6 +18,11 @@ type ProcessedStore struct {
 	pool *pgxpool.Pool
 }
 
+type IdempotencyStore interface {
+	TryBegin(ctx context.Context, eventID, eventType string) (bool, error)
+	RollbackClaim(ctx context.Context, eventID string) error
+}
+
 func NewProcessedStore(pool *pgxpool.Pool) *ProcessedStore {
 	return &ProcessedStore{pool: pool}
 }
@@ -103,13 +108,13 @@ func DefaultConfig() Config {
 
 type Consumer struct {
 	reader  *kafka.Reader
-	store   *ProcessedStore
+	store   IdempotencyStore
 	handler EventHandler
 	cfg     Config
 	logger  *slog.Logger
 }
 
-func New(cfg Config, store *ProcessedStore, handler EventHandler, logger *slog.Logger) *Consumer {
+func New(cfg Config, store IdempotencyStore, handler EventHandler, logger *slog.Logger) *Consumer {
 	if logger == nil {
 		logger = slog.Default()
 	}
