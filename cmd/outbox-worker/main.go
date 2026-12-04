@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/http/pprof"
 	"os"
 	"os/signal"
 	"syscall"
@@ -13,7 +12,10 @@ import (
 
 	"acquiring-gateway/internal/config"
 	"acquiring-gateway/internal/db"
+	"acquiring-gateway/internal/observability"
 	"acquiring-gateway/internal/paymentsvc/outbox"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 const shutdownTimeout = 5 * time.Second
@@ -38,6 +40,8 @@ func main() {
 	}
 	defer pool.Close()
 
+	prometheus.MustRegister(observability.NewPGXPoolCollector(pool, "outbox-worker"))
+
 	brokers := config.EnvCSV("KAFKA_BROKERS", config.DefaultKafkaBrokers)
 	topic := config.EnvOr("KAFKA_TOPIC", config.DefaultKafkaTopic)
 
@@ -53,11 +57,11 @@ func main() {
 	}()
 
 	pprofAddr := config.EnvOr("PPROF_ADDR", config.DefaultPprofAddr)
-	pprofSrv := newPprofServer(pprofAddr)
+	adminSrv := observability.NewAdminServer(pprofAddr, prometheus.DefaultGatherer, pool, true)
 	go func() {
-		logger.Info("pprof server started", "addr", pprofAddr)
-		if err := pprofSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("pprof server", "err", err)
+		logger.Info("admin server started (pprof, metrics, healthz)", "addr", pprofAddr)
+		if err := adminSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("admin server", "err", err)
 		}
 	}()
 
@@ -80,27 +84,9 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := pprofSrv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("pprof shutdown failed", "err", err)
+	if err := adminSrv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("admin server shutdown failed", "err", err)
 	}
 
 	logger.Info("outbox worker stopped")
-}
-
-func newPprofServer(addr string) *http.Server {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/debug/pprof/", pprof.Index)
-	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
-	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
-	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
-
-	return &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
 }

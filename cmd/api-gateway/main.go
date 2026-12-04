@@ -13,6 +13,9 @@ import (
 
 	"acquiring-gateway/internal/config"
 	"acquiring-gateway/internal/gateway"
+	"acquiring-gateway/internal/observability"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
@@ -21,6 +24,7 @@ const (
 	httpWriteTimeout      = 30 * time.Second
 	httpIdleTimeout       = 60 * time.Second
 	shutdownTimeout       = 10 * time.Second
+	defaultAdminAddr      = ":9091"
 )
 
 func main() {
@@ -46,17 +50,29 @@ func main() {
 		}
 	}()
 
+	httpMetrics := observability.NewHTTPMetrics(prometheus.DefaultRegisterer, "api-gateway")
+
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           gw.Handler(),
+		Handler:           httpMetrics.Middleware(gw.Handler()),
 		ReadHeaderTimeout: httpReadHeaderTimeout,
 		ReadTimeout:       httpReadTimeout,
 		WriteTimeout:      httpWriteTimeout,
 		IdleTimeout:       httpIdleTimeout,
 	}
 
+	adminAddr := config.EnvOr("ADMIN_ADDR", defaultAdminAddr)
+	adminSrv := observability.NewAdminServer(adminAddr, prometheus.DefaultGatherer, nil, false)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	go func() {
+		logger.Info("admin server started (metrics, healthz)", "addr", adminAddr)
+		if err := adminSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("admin server failed", "err", err)
+		}
+	}()
 
 	go func() {
 		logger.Info("api gateway started",
@@ -80,6 +96,9 @@ func main() {
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "err", err)
 		os.Exit(1)
+	}
+	if err := adminSrv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("admin server shutdown failed", "err", err)
 	}
 	logger.Info("api gateway stopped")
 }
