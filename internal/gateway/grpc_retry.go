@@ -29,7 +29,7 @@ const (
 	defaultGRPCInitialBackoff = 100 * time.Millisecond
 	defaultGRPCMaxBackoff     = 2 * time.Second
 	defaultGRPCBackoffFactor  = 2.0
-	defaultGRPCKeepaliveTime  = 30 * time.Second
+	defaultGRPCKeepaliveTime  = 5 * time.Minute
 	defaultGRPCKeepaliveWait  = 10 * time.Second
 )
 
@@ -99,7 +99,7 @@ func dialPaymentGRPC(target string, cfg GRPCClientConfig) (*grpc.ClientConn, err
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{
 			Time:                defaultGRPCKeepaliveTime,
 			Timeout:             defaultGRPCKeepaliveWait,
-			PermitWithoutStream: true,
+			PermitWithoutStream: false,
 		}),
 	)
 }
