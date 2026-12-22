@@ -4,6 +4,7 @@ import (
 	"acquiring-gateway/internal/config"
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,10 +19,17 @@ type PoolConfig struct {
 	HealthCheckPeriod     time.Duration
 }
 
+func clampInt32(v int, fallback int32) int32 {
+	if v < 0 || v > math.MaxInt32 {
+		return fallback
+	}
+	return int32(v)
+}
+
 func PoolConfigFromEnv() PoolConfig {
 	return PoolConfig{
-		MaxConns:              int32(config.EnvInt("PG_POOL_MAX_CONNS", 15)),
-		MinConns:              int32(config.EnvInt("PG_POOL_MIN_CONNS", 2)),
+		MaxConns:              clampInt32(config.EnvInt("PG_POOL_MAX_CONNS", 15), 15),
+		MinConns:              clampInt32(config.EnvInt("PG_POOL_MIN_CONNS", 2), 2),
 		MaxConnLifetime:       config.EnvDuration("PG_POOL_MAX_CONN_LIFETIME", 30*time.Minute),
 		MaxConnLifetimeJitter: config.EnvDuration("PG_POOL_MAX_CONN_JITTER", 3*time.Minute),
 		MaxConnIdleTime:       config.EnvDuration("PG_POOL_MAX_CONN_IDLE_TIME", 5*time.Minute),
