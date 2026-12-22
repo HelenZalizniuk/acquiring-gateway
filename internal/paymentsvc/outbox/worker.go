@@ -128,7 +128,7 @@ func (w *Worker) pollOnce(ctx context.Context) error {
 
 func (w *Worker) processBatch(ctx context.Context, events []Event) error {
 	jobs := make(chan Event)
-	processedIDs := make(chan string)
+	processedIDs := make(chan string, len(events))
 
 	var wg sync.WaitGroup
 	workerCount := w.cfg.WorkersCount
@@ -205,11 +205,9 @@ func (w *Worker) runWorker(ctx context.Context, jobs <-chan Event, processedIDs 
 				continue
 			}
 
-			select {
-			case <-ctx.Done():
-				return
-			case processedIDs <- event.ID:
-			}
+			// Publish already succeeded; buffered channel guarantees non-blocking send
+			// so context.WithoutCancel in processBatch persists every acknowledged event.
+			processedIDs <- event.ID
 		}
 	}
 }
