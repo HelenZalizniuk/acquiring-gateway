@@ -16,6 +16,7 @@ import (
 	"acquiring-gateway/internal/observability"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 const (
@@ -30,6 +31,20 @@ const (
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	shutdownTracer, err := observability.InitTracer(ctx, "api-gateway")
+	if err != nil {
+		logger.Error("init tracer", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if shutErr := shutdownTracer(context.Background()); shutErr != nil {
+			logger.Error("failed to shutdown tracer", "err", shutErr)
+		}
+	}()
 
 	cfg := gateway.Config{
 		ListenAddr:        config.EnvOr("GATEWAY_ADDR", config.DefaultGatewayAddr),
@@ -52,9 +67,14 @@ func main() {
 
 	httpMetrics := observability.NewHTTPMetrics(prometheus.DefaultRegisterer, "api-gateway")
 
+	handler := otelhttp.NewHandler(
+		httpMetrics.Middleware(gw.Handler()),
+		"api-gateway",
+	)
+
 	server := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           httpMetrics.Middleware(gw.Handler()),
+		Handler:           handler,
 		ReadHeaderTimeout: httpReadHeaderTimeout,
 		ReadTimeout:       httpReadTimeout,
 		WriteTimeout:      httpWriteTimeout,
@@ -63,9 +83,6 @@ func main() {
 
 	adminAddr := config.EnvOr("ADMIN_ADDR", defaultAdminAddr)
 	adminSrv := observability.NewAdminServer(adminAddr, prometheus.DefaultGatherer, nil, false)
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	go func() {
 		logger.Info("admin server started (metrics, healthz)", "addr", adminAddr)
