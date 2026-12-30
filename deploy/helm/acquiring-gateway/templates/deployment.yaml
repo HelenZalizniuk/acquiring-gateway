@@ -1,0 +1,50 @@
+{{- range $name, $svc := .Values.services }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    app: {{ $name }}
+spec:
+  replicas: {{ $svc.replicaCount | default 1 }}
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ $svc.adminPort | quote }}
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: {{ $name }}
+          image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: {{ toYaml $svc.command | nindent 12 }}
+          env:
+            {{- range $k, $v := $.Values.globalEnv }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            {{- range $k, $v := $svc.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          ports:
+            {{- if and $svc.service (ne $svc.service.enabled false) }}
+            - name: main
+              containerPort: {{ $svc.service.port }}
+            {{- end }}
+            - name: admin
+              containerPort: {{ $svc.adminPort }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ $svc.adminPort }}
+            initialDelaySeconds: 2
+            periodSeconds: 5
+{{- end }}
