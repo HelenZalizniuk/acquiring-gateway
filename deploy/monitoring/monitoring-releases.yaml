@@ -25,7 +25,7 @@ spec:
         - name: Loki
           type: loki
           access: proxy
-          url: http://loki:3100
+          url: http://monitoring-loki.monitoring.svc.cluster.local:3100
     prometheus:
       prometheusSpec:
         serviceMonitorSelectorNilUsesHelmValues: false
@@ -116,7 +116,7 @@ spec:
         [OUTPUT]
             Name        loki
             Match       kube.*
-            Host        loki.monitoring.svc.cluster.local
+            Host        monitoring-loki.monitoring.svc.cluster.local
             Port        3100
             Labels      job=fluent-bit, namespace=$kubernetes['namespace_name'], pod=$kubernetes['pod_name'], app=$kubernetes['labels']['app']
             Auto_Kubernetes_Labels off
