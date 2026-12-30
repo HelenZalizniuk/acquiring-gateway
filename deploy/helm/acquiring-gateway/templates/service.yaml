@@ -1,0 +1,24 @@
+{{- range $name, $svc := .Values.services }}
+{{- if and $svc.service (ne $svc.service.enabled false) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app: {{ $name }}
+spec:
+  type: {{ $svc.service.type | default "ClusterIP" }}
+  selector:
+    app: {{ $name }}
+  ports:
+    - name: main
+      port: {{ $svc.service.port }}
+      targetPort: {{ $svc.service.port }}
+      protocol: TCP
+    - name: admin
+      port: {{ $svc.adminPort }}
+      targetPort: {{ $svc.adminPort }}
+      protocol: TCP
+{{- end }}
+{{- end }}

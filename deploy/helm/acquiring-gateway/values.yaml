@@ -1,0 +1,48 @@
+image:
+  repository: ghcr.io/helenzalizniuk/acquiring-gateway
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+globalEnv:
+  OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.monitoring.svc.cluster.local:4317"
+
+services:
+  api-gateway:
+    replicaCount: 1
+    command: ["/api-gateway"]
+    service:
+      type: ClusterIP
+      port: 8080
+    adminPort: 9091
+    env:
+      HTTP_ADDR: ":8080"
+      ADMIN_ADDR: ":9091"
+
+  payment-service:
+    replicaCount: 1
+    command: ["/payment-service"]
+    service:
+      type: ClusterIP
+      port: 50051
+    adminPort: 9092
+    env:
+      GRPC_ADDR: ":50051"
+      ADMIN_ADDR: ":9092"
+
+  outbox-worker:
+    replicaCount: 1
+    command: ["/outbox-worker"]
+    service:
+      enabled: false
+    adminPort: 6060
+    env:
+      PPROF_ADDR: ":6060"
+
+  payment-consumer:
+    replicaCount: 1
+    command: ["/payment-consumer"]
+    service:
+      enabled: false
+    adminPort: 9093
+    env:
+      ADMIN_ADDR: ":9093"

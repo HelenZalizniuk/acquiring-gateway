@@ -1,0 +1,6 @@
+apiVersion: v2
+name: acquiring-gateway
+description: Acquiring Gateway microservices Helm chart with OpenTelemetry and Prometheus observability
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
