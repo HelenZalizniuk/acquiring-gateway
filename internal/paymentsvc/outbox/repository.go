@@ -28,6 +28,7 @@ type Event struct {
 	Payload       json.RawMessage
 	Status        string
 	CreatedAt     time.Time
+	TraceParent   string
 }
 
 type Repository struct {
@@ -69,7 +70,7 @@ func (r *Repository) ClaimPendingBatch(ctx context.Context, limit int) ([]Event,
 		SET status = $3
 		FROM picked
 		WHERE e.id = picked.id
-		RETURNING e.id, e.aggregate_type, e.aggregate_id, e.event_type, e.payload, e.status, e.created_at
+		RETURNING e.id, e.aggregate_type, e.aggregate_id, e.event_type, e.payload, e.status, e.created_at, COALESCE(e.traceparent, '')
 	`
 
 	rows, err := tx.Query(ctx, claim, StatusPending, limit, StatusProcessing)
@@ -165,6 +166,7 @@ func scanEvents(rows pgx.Rows) ([]Event, error) {
 			&e.Payload,
 			&e.Status,
 			&e.CreatedAt,
+			&e.TraceParent,
 		); err != nil {
 			return nil, fmt.Errorf("scan outbox event: %w", err)
 		}

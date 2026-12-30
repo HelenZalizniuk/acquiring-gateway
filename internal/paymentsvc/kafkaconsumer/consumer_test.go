@@ -10,7 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"acquiring-gateway/internal/observability"
+
 	"github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 	"go.uber.org/goleak"
 )
 
@@ -103,5 +107,51 @@ func TestConsumer_DeduplicationAndRollbackOnFailure(t *testing.T) {
 	failNext = false
 	if err := c.processWithRetry(context.Background(), kafka.Message{Value: raw2}); err != nil {
 		t.Fatalf("expected redelivery after rollback to succeed, got: %v", err)
+	}
+}
+
+func TestConsumer_PropagatesTraceParent(t *testing.T) {
+	prevProp := otel.GetTextMapPropagator()
+	t.Cleanup(func() { otel.SetTextMapPropagator(prevProp) })
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	))
+
+	const (
+		wantTraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+		validTP     = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	)
+
+	var gotTraceID string
+	c := &Consumer{
+		store: newMemoryStore(),
+		cfg: Config{
+			MaxRetries:     1,
+			InitialBackoff: time.Millisecond,
+			MaxBackoff:     2 * time.Millisecond,
+		},
+		logger: silentConsumerLogger(),
+		handler: func(ctx context.Context, _ Message) error {
+			gotTraceID = observability.TraceIDFromContext(ctx)
+			return nil
+		},
+	}
+
+	raw, _ := json.Marshal(Message{
+		EventID:     "evt-trace-1",
+		EventType:   "PaymentCompleted",
+		AggregateID: "pay-trace-1",
+	})
+	kmsg := kafka.Message{
+		Value:   raw,
+		Headers: []kafka.Header{{Key: "traceparent", Value: []byte(validTP)}},
+	}
+
+	if err := c.processWithRetry(context.Background(), kmsg); err != nil {
+		t.Fatalf("processWithRetry failed: %v", err)
+	}
+	if gotTraceID != wantTraceID {
+		t.Fatalf("handler trace_id = %q, want %q", gotTraceID, wantTraceID)
 	}
 }

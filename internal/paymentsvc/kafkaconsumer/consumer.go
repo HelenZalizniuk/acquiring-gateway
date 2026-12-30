@@ -8,9 +8,12 @@ import (
 	"log/slog"
 	"time"
 
+	"acquiring-gateway/internal/observability"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
 )
 
 // ProcessedStore deduplicates consumed events by event_id.
@@ -205,11 +208,24 @@ func (c *Consumer) Run(ctx context.Context) error {
 	}
 }
 
+func extractKafkaTraceParent(ctx context.Context, headers []kafka.Header) context.Context {
+	for _, h := range headers {
+		if h.Key == "traceparent" && len(h.Value) > 0 {
+			return observability.ExtractTraceParent(ctx, string(h.Value))
+		}
+	}
+	return ctx
+}
+
 func (c *Consumer) processWithRetry(ctx context.Context, kmsg kafka.Message) error {
+	ctx = extractKafkaTraceParent(ctx, kmsg.Headers)
+	ctx, span := otel.Tracer("payment-consumer").Start(ctx, "consumer.handle")
+	defer span.End()
+
 	var msg Message
 	if err := json.Unmarshal(kmsg.Value, &msg); err != nil {
 		// Drop poison-pill payloads after logging so a bad message cannot stall the partition.
-		c.logger.Error("invalid message payload, skipping", "err", err, "offset", kmsg.Offset)
+		c.logger.ErrorContext(ctx, "invalid message payload, skipping", "err", err, "offset", kmsg.Offset)
 		return nil
 	}
 	if msg.EventID == "" {
@@ -220,7 +236,7 @@ func (c *Consumer) processWithRetry(ctx context.Context, kmsg kafka.Message) err
 		}
 	}
 	if msg.EventID == "" {
-		c.logger.Error("message without event_id, skipping", "offset", kmsg.Offset)
+		c.logger.ErrorContext(ctx, "message without event_id, skipping", "offset", kmsg.Offset)
 		return nil
 	}
 
@@ -229,10 +245,11 @@ func (c *Consumer) processWithRetry(ctx context.Context, kmsg kafka.Message) err
 		return fmt.Errorf("idempotency claim: %w", err)
 	}
 	if !claimed {
-		c.logger.Info("duplicate event skipped",
-			"event_id", msg.EventID,
-			"event_type", msg.EventType,
-		)
+		c.logger.InfoContext(ctx, "duplicate event skipped",
+			append([]any{
+				"event_id", msg.EventID,
+				"event_type", msg.EventType,
+			}, observability.LogAttrsWithTrace(ctx)...)...)
 		return nil
 	}
 
@@ -241,21 +258,23 @@ func (c *Consumer) processWithRetry(ctx context.Context, kmsg kafka.Message) err
 	for attempt := 1; attempt <= c.cfg.MaxRetries; attempt++ {
 		lastErr = c.handler(ctx, msg)
 		if lastErr == nil {
-			c.logger.Info("event processed",
+			args := append([]any{
 				"event_id", msg.EventID,
 				"event_type", msg.EventType,
 				"aggregate_id", msg.AggregateID,
 				"attempt", attempt,
-			)
+			}, observability.LogAttrsWithTrace(ctx)...)
+			c.logger.InfoContext(ctx, "event processed", args...)
 			return nil
 		}
 
-		c.logger.Warn("handler failed, will retry",
-			"event_id", msg.EventID,
-			"attempt", attempt,
-			"max_retries", c.cfg.MaxRetries,
-			"err", lastErr,
-		)
+		c.logger.WarnContext(ctx, "handler failed, will retry",
+			append([]any{
+				"event_id", msg.EventID,
+				"attempt", attempt,
+				"max_retries", c.cfg.MaxRetries,
+				"err", lastErr,
+			}, observability.LogAttrsWithTrace(ctx)...)...)
 
 		if attempt == c.cfg.MaxRetries {
 			break
@@ -269,7 +288,7 @@ func (c *Consumer) processWithRetry(ctx context.Context, kmsg kafka.Message) err
 
 	// Retries exhausted: drop the claim so a later delivery can process the event.
 	if rbErr := c.store.RollbackClaim(ctx, msg.EventID); rbErr != nil {
-		c.logger.Error("rollback claim failed", "event_id", msg.EventID, "err", rbErr)
+		c.logger.ErrorContext(ctx, "rollback claim failed", "event_id", msg.EventID, "err", rbErr)
 	}
 	return lastErr
 }
