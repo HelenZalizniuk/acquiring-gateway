@@ -13,6 +13,7 @@ type PaymentWorkflowInput struct {
 	Amount         string `json:"amount"`
 	Currency       string `json:"currency"`
 	IdempotencyKey string `json:"idempotency_key"`
+	TraceParent    string `json:"traceparent,omitempty"`
 }
 
 type PaymentWorkflowResult struct {
@@ -32,6 +33,7 @@ type ChargedPayment struct {
 	Amount         string `json:"amount"`
 	Currency       string `json:"currency"`
 	IdempotencyKey string `json:"idempotency_key"`
+	TraceParent    string `json:"traceparent,omitempty"`
 }
 
 // ProcessPaymentWorkflow runs Charge → Notify → Complete and compensates if Notify or Complete fails.
@@ -50,6 +52,9 @@ func ProcessPaymentWorkflow(ctx workflow.Context, input PaymentWorkflowInput) (P
 	if err := workflow.ExecuteActivity(chargeCtx, activities.ChargePaymentActivity, input).Get(ctx, &charged); err != nil {
 		logger.Error("ChargePaymentActivity failed", "error", err)
 		return PaymentWorkflowResult{}, fmt.Errorf("charge payment: %w", err)
+	}
+	if charged.TraceParent == "" {
+		charged.TraceParent = input.TraceParent
 	}
 
 	notifyCtx := workflow.WithActivityOptions(ctx, policies.Notify)

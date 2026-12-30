@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"acquiring-gateway/internal/observability"
 	"acquiring-gateway/internal/paymentsvc/service"
 
 	"go.temporal.io/sdk/client"
@@ -116,6 +117,9 @@ func NewClient(cfg WorkerConfig, logger *slog.Logger) (client.Client, error) {
 func StartProcessPayment(ctx context.Context, c client.Client, queue string, input PaymentWorkflowInput) (PaymentWorkflowResult, error) {
 	if queue == "" {
 		queue = PaymentQueue
+	}
+	if input.TraceParent == "" {
+		input.TraceParent = observability.InjectTraceParent(ctx)
 	}
 
 	we, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{

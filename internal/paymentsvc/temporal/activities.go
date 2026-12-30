@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"strings"
 
+	"acquiring-gateway/internal/observability"
 	"acquiring-gateway/internal/paymentsvc/service"
 
+	"go.opentelemetry.io/otel"
 	"go.temporal.io/sdk/temporal"
 )
 
@@ -21,10 +23,15 @@ type Activities struct {
 }
 
 func (a *Activities) ChargePaymentActivity(ctx context.Context, input PaymentWorkflowInput) (ChargedPayment, error) {
-	a.logger().Info("ChargePaymentActivity",
+	ctx = observability.ExtractTraceParent(ctx, input.TraceParent)
+	ctx, span := otel.Tracer("payment-service/temporal").Start(ctx, "ChargePaymentActivity")
+	defer span.End()
+
+	args := append([]any{
 		"merchant_id", input.MerchantID,
 		"idempotency_key", input.IdempotencyKey,
-	)
+	}, observability.LogAttrsWithTrace(ctx)...)
+	a.logger().InfoContext(ctx, "ChargePaymentActivity", args...)
 
 	payment, err := a.Payments.ProcessPayment(ctx, service.ProcessPaymentInput{
 		MerchantID:     input.MerchantID,
@@ -43,30 +50,41 @@ func (a *Activities) ChargePaymentActivity(ctx context.Context, input PaymentWor
 		Amount:         payment.Amount,
 		Currency:       payment.Currency,
 		IdempotencyKey: payment.IdempotencyKey,
+		TraceParent:    input.TraceParent,
 	}, nil
 }
 
 // SendNotificationActivity simulates a customer notification.
 // Keys prefixed with "fail-notify-" force a failure so compensation can be exercised.
 func (a *Activities) SendNotificationActivity(ctx context.Context, payment ChargedPayment) error {
-	a.logger().Info("SendNotificationActivity",
+	ctx = observability.ExtractTraceParent(ctx, payment.TraceParent)
+	ctx, span := otel.Tracer("payment-service/temporal").Start(ctx, "SendNotificationActivity")
+	defer span.End()
+
+	args := append([]any{
 		"payment_id", payment.PaymentID,
 		"merchant_id", payment.MerchantID,
-	)
+	}, observability.LogAttrsWithTrace(ctx)...)
+	a.logger().InfoContext(ctx, "SendNotificationActivity", args...)
 
 	if strings.HasPrefix(payment.IdempotencyKey, failNotifyKeyPrefix) {
 		return fmt.Errorf("notification provider unavailable for payment %s", payment.PaymentID)
 	}
 
-	a.logger().Info("notification sent",
+	sentArgs := append([]any{
 		"payment_id", payment.PaymentID,
 		"amount", payment.Amount,
 		"currency", payment.Currency,
-	)
+	}, observability.LogAttrsWithTrace(ctx)...)
+	a.logger().InfoContext(ctx, "notification sent", sentArgs...)
 	return nil
 }
 
 func (a *Activities) CompletePaymentActivity(ctx context.Context, payment ChargedPayment) (ChargedPayment, error) {
+	ctx = observability.ExtractTraceParent(ctx, payment.TraceParent)
+	ctx, span := otel.Tracer("payment-service/temporal").Start(ctx, "CompletePaymentActivity")
+	defer span.End()
+
 	updated, err := a.Payments.CompletePayment(ctx, payment.PaymentID)
 	if err != nil {
 		return ChargedPayment{}, mapActivityError(err)
@@ -78,25 +96,32 @@ func (a *Activities) CompletePaymentActivity(ctx context.Context, payment Charge
 		Amount:         updated.Amount,
 		Currency:       updated.Currency,
 		IdempotencyKey: updated.IdempotencyKey,
+		TraceParent:    payment.TraceParent,
 	}, nil
 }
 
 // CompensateChargeActivity reverses a charge (refund / cancel) after a later saga step fails.
 func (a *Activities) CompensateChargeActivity(ctx context.Context, payment ChargedPayment, reason string) (ChargedPayment, error) {
-	a.logger().Warn("CompensateChargeActivity",
+	ctx = observability.ExtractTraceParent(ctx, payment.TraceParent)
+	ctx, span := otel.Tracer("payment-service/temporal").Start(ctx, "CompensateChargeActivity")
+	defer span.End()
+
+	warnArgs := append([]any{
 		"payment_id", payment.PaymentID,
 		"reason", reason,
-	)
+	}, observability.LogAttrsWithTrace(ctx)...)
+	a.logger().WarnContext(ctx, "CompensateChargeActivity", warnArgs...)
 
 	updated, err := a.Payments.CompensatePayment(ctx, payment.PaymentID, reason)
 	if err != nil {
 		return ChargedPayment{}, mapActivityError(err)
 	}
 
-	a.logger().Info("payment compensated",
+	infoArgs := append([]any{
 		"payment_id", updated.ID,
 		"status", updated.Status,
-	)
+	}, observability.LogAttrsWithTrace(ctx)...)
+	a.logger().InfoContext(ctx, "payment compensated", infoArgs...)
 
 	return ChargedPayment{
 		PaymentID:      updated.ID,
@@ -105,6 +130,7 @@ func (a *Activities) CompensateChargeActivity(ctx context.Context, payment Charg
 		Amount:         updated.Amount,
 		Currency:       updated.Currency,
 		IdempotencyKey: updated.IdempotencyKey,
+		TraceParent:    payment.TraceParent,
 	}, nil
 }
 
