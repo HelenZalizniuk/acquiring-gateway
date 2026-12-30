@@ -27,6 +27,17 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	shutdownTracer, err := observability.InitTracer(ctx, "outbox-worker")
+	if err != nil {
+		logger.Error("init tracer", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if shutErr := shutdownTracer(context.Background()); shutErr != nil {
+			logger.Error("failed to shutdown tracer", "err", shutErr)
+		}
+	}()
+
 	dbURL, err := config.RequireEnv("DATABASE_URL")
 	if err != nil {
 		logger.Error("load database config", "err", err)

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"time"
 
+	"acquiring-gateway/internal/observability"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -220,10 +222,12 @@ func insertOutboxEvent(ctx context.Context, tx pgx.Tx, event OutboxEvent) error 
 		return fmt.Errorf("marshal outbox payload: %w", err)
 	}
 
+	traceParent := observability.InjectTraceParent(ctx)
+
 	const query = `
 		INSERT INTO outbox_events (
-			id, aggregate_type, aggregate_id, event_type, payload, status, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)
+			id, aggregate_type, aggregate_id, event_type, payload, status, created_at, traceparent
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	`
 
 	if _, err := tx.Exec(ctx, query,
@@ -234,6 +238,7 @@ func insertOutboxEvent(ctx context.Context, tx pgx.Tx, event OutboxEvent) error 
 		payload,
 		status,
 		createdAt,
+		traceParent,
 	); err != nil {
 		return fmt.Errorf("insert outbox event: %w", err)
 	}
