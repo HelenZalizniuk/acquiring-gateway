@@ -5,6 +5,26 @@ image:
 
 globalEnv:
   OTEL_EXPORTER_OTLP_ENDPOINT: "otel-collector.monitoring.svc.cluster.local:4317"
+  DATABASE_URL: "postgres://postgres:secretpassword@postgres:5432/acquiring?sslmode=disable"
+  TEMPORAL_HOST_PORT: "temporal:7233"
+  TEMPORAL_NAMESPACE: "default"
+  KAFKA_BROKERS: "kafka:9092"
+  KAFKA_TOPIC: "payments.events"
+  KAFKA_GROUP_ID: "payment-event-consumers"
+
+kafka:
+  enabled: true
+  image:
+    repository: docker.redpanda.com/redpandadata/redpanda
+    tag: latest
+  port: 9092
+
+migrations:
+  enabled: true
+  image:
+    repository: ghcr.io/helenzalizniuk/acquiring-gateway-migrator
+    tag: "latest"
+    pullPolicy: IfNotPresent
 
 services:
   api-gateway:
@@ -15,18 +35,20 @@ services:
       port: 8080
     adminPort: 9091
     env:
-      HTTP_ADDR: ":8080"
+      GATEWAY_ADDR: ":8080"
       ADMIN_ADDR: ":9091"
+      LEGACY_URL: ""
+      NEW_PAYMENTS_URL: "payment-service:8081"
 
   payment-service:
     replicaCount: 1
     command: ["/payment-service"]
     service:
       type: ClusterIP
-      port: 50051
+      port: 8081
     adminPort: 9092
     env:
-      GRPC_ADDR: ":50051"
+      PAYMENT_GRPC_ADDR: ":8081"
       ADMIN_ADDR: ":9092"
 
   outbox-worker:

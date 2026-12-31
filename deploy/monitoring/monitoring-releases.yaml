@@ -25,7 +25,7 @@ spec:
         - name: Loki
           type: loki
           access: proxy
-          url: http://loki:3100
+          url: http://monitoring-loki.monitoring.svc.cluster.local:3100
     prometheus:
       prometheusSpec:
         serviceMonitorSelectorNilUsesHelmValues: false
@@ -116,7 +116,7 @@ spec:
         [OUTPUT]
             Name        loki
             Match       kube.*
-            Host        loki.monitoring.svc.cluster.local
+            Host        monitoring-loki.monitoring.svc.cluster.local
             Port        3100
             Labels      job=fluent-bit, namespace=$kubernetes['namespace_name'], pod=$kubernetes['pod_name'], app=$kubernetes['labels']['app']
             Auto_Kubernetes_Labels off
@@ -125,50 +125,24 @@ spec:
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
-  name: otel-collector
+  name: opentelemetry-operator
   namespace: flux-system
 spec:
   interval: 10m
   targetNamespace: monitoring
   chart:
     spec:
-      chart: opentelemetry-collector
+      chart: opentelemetry-operator
       sourceRef:
         kind: HelmRepository
         name: open-telemetry
         namespace: flux-system
   values:
-    mode: deployment
-    replicaCount: 1
-    image:
-      repository: otel/opentelemetry-collector-contrib
-    ports:
-      otlp:
+    manager:
+      collectorImage:
+        repository: otel/opentelemetry-collector-contrib
+    admissionWebhooks:
+      certManager:
+        enabled: false
+      autoGenerateCert:
         enabled: true
-        containerPort: 4317
-        servicePort: 4317
-        protocol: TCP
-      otlp-http:
-        enabled: true
-        containerPort: 4318
-        servicePort: 4318
-        protocol: TCP
-    config:
-      receivers:
-        otlp:
-          protocols:
-            grpc:
-              endpoint: 0.0.0.0:4317
-            http:
-              endpoint: 0.0.0.0:4318
-      processors:
-        batch: {}
-      exporters:
-        debug:
-          verbosity: basic
-      service:
-        pipelines:
-          traces:
-            receivers: [otlp]
-            processors: [batch]
-            exporters: [debug]
