@@ -41,9 +41,15 @@ func New(cfg Config, logger *slog.Logger) (*Gateway, error) {
 		logger = slog.Default()
 	}
 
-	legacyURL, err := url.Parse(cfg.LegacyURL)
-	if err != nil {
-		return nil, fmt.Errorf("parse legacy url: %w", err)
+	var legacyProxy *httputil.ReverseProxy
+	if strings.TrimSpace(cfg.LegacyURL) != "" {
+		legacyURL, err := url.Parse(cfg.LegacyURL)
+		if err != nil {
+			return nil, fmt.Errorf("parse legacy url: %w", err)
+		}
+		if legacyURL.Host != "" {
+			legacyProxy = newReverseProxy(legacyURL, "legacy", logger)
+		}
 	}
 
 	paymentGRPC, err := NewPaymentGRPCClientWithConfig(cfg.NewPaymentsURL, cfg.GRPC, logger)
@@ -57,7 +63,7 @@ func New(cfg Config, logger *slog.Logger) (*Gateway, error) {
 	}
 
 	g := &Gateway{
-		legacyProxy: newReverseProxy(legacyURL, "legacy", logger),
+		legacyProxy: legacyProxy,
 		paymentGRPC: paymentGRPC,
 		migrated:    migrated,
 		logger:      logger,
@@ -103,6 +109,17 @@ func newReverseProxy(target *url.URL, name string, logger *slog.Logger) *httputi
 
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write([]byte("ok"))
+		}
+	})
 	mux.HandleFunc("/", g.route)
 	return mux
 }
@@ -127,6 +144,12 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request) {
 		}
 		g.paymentGRPC.HandleProcessPayment(w, r)
 	default:
+		if g.legacyProxy == nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{
+				"error": "legacy upstream is not configured",
+			})
+			return
+		}
 		g.legacyProxy.ServeHTTP(w, r)
 	}
 }
